@@ -7,3 +7,5 @@ data-local/*
 !data-local/.gitkeep
 results-local/*
 !results-local/.gitkeep
+.DS_Store
+teammates.pub

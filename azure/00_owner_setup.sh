@@ -9,10 +9,8 @@
 set -euo pipefail
 # shellcheck source=../cluster/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../cluster/lib.sh"
-command -v az >/dev/null || die "Azure CLI not found. Install it or use Azure Cloud Shell."
-[[ -n "$SUBSCRIPTION_ID" ]] || die "Set SUBSCRIPTION_ID in config/cluster.env (az account list -o table)."
-
-az account set --subscription "$SUBSCRIPTION_ID"
+need_az
+[[ -n "$SUBSCRIPTION_ID" ]] || die "Set SUBSCRIPTION_ID (export SUBSCRIPTION_ID=... or in config/cluster.env); see: az account list -o table"
 log "Registering the Compute and Network resource providers (first time only, can take a minute)"
 for ns in Microsoft.Compute Microsoft.Network; do az provider register --namespace "$ns" --wait; done
 

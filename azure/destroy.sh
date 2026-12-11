@@ -4,7 +4,7 @@
 set -euo pipefail
 # shellcheck source=../cluster/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../cluster/lib.sh"
-[[ -n "$SUBSCRIPTION_ID" ]] && az account set --subscription "$SUBSCRIPTION_ID"
+need_az
 az resource list -g "$RESOURCE_GROUP" --query "[].{type:type, name:name}" -o table
 read -r -p "Type the resource group name ($RESOURCE_GROUP) to delete all of the above: " answer
 [[ "$answer" == "$RESOURCE_GROUP" ]] || die "Cancelled."

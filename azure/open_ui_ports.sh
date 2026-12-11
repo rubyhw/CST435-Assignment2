@@ -6,7 +6,7 @@
 set -euo pipefail
 # shellcheck source=../cluster/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../cluster/lib.sh"
-[[ -n "$SUBSCRIPTION_ID" ]] && az account set --subscription "$SUBSCRIPTION_ID"
+need_az
 case "${1:-}" in
   open)
     ip=${2:-$(curl -s --max-time 10 https://api.ipify.org)}

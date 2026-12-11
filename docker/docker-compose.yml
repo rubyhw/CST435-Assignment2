@@ -6,7 +6,6 @@
 #   docker compose exec spark-master /opt/spark/bin/spark-submit \
 #       --master spark://spark-master:7077 --conf spark.driver.host=spark-master \
 #       /workspace/tests/smoke_job.py 2000000 8 2
-#   open http://localhost:8080 (master UI) and http://localhost:4040 (while a job runs)
 #   docker compose down
 #
 # Put datasets in ../data-local (mounted read-only at /data in every container).
@@ -27,9 +26,6 @@ services:
     hostname: spark-master
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master",
               "--host", "spark-master", "--port", "7077", "--webui-port", "8080"]
-    ports:
-      - "8080:8080"   # master web UI
-      - "4040:4040"   # job web UI (driver runs in this container)
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/spark-master/7077"]
       interval: 5s

@@ -23,9 +23,6 @@ EOF
 C="$HERE/../cluster/cluster.sh"
 trap '"$C" down' EXIT
 
-echo "### dataset sync"
-SAMPLE=$(mktemp -d); seq 1 1000 > "$SAMPLE/numbers.txt"; echo "hello spark" > "$SAMPLE/words.txt"
-"$HERE/../data/sync_data.sh" "$SAMPLE"
 echo "### up 3 workers";            "$C" up 3
 echo "### status";                  "$C" status
 echo "### connectivity";            "$HERE/check_network.sh"

@@ -6,15 +6,31 @@ CONFIG_FILE="${CONFIG_FILE:-$ROOT_DIR/config/cluster.env}"
 # shellcheck source=../config/cluster.env
 source "$CONFIG_FILE"
 NODES_FILE="${NODES_FILE:-$ROOT_DIR/config/nodes.txt}"
-NATIVE_STATE_DIR="${NATIVE_STATE_DIR:-/tmp/cst435-native}"
+# shellcheck disable=SC2034  # used by cluster.sh
+JOBS_DIR="/home/$ADMIN_USER/jobs"   # where submitted job files are kept on the master node
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
 
+# Every Azure script starts with this: Azure CLI installed, logged in, right subscription.
+need_az() {
+  if ! command -v az >/dev/null 2>&1; then
+    die "Azure CLI (az) is not installed.
+  macOS:          brew install azure-cli
+  Ubuntu / WSL:   curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+  Windows:        winget install -e --id Microsoft.AzureCLI
+  Then run:       az login"
+  fi
+  az account show >/dev/null 2>&1 || die "Not logged in to Azure. Run: az login"
+  if [[ -n "${SUBSCRIPTION_ID:-}" ]]; then
+    az account set --subscription "$SUBSCRIPTION_ID" || die "Cannot use subscription $SUBSCRIPTION_ID (az account list -o table)"
+  fi
+}
+
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes -o LogLevel=ERROR)
 if [[ -n "${SSH_KEY:-}" && -f "$SSH_KEY" ]]; then SSH_OPTS+=(-i "$SSH_KEY"); fi
 
-# nodes.txt format, one node per line:  <name> <public-ip|local> <private-ip>
+# nodes.txt format, one node per line:  <name> <public-ip> <private-ip>
 # The first node is the master (it also runs the driver when you submit a job).
 load_nodes() {
   [[ -f "$NODES_FILE" ]] || die "No nodes file at $NODES_FILE. Run azure/02_create_vms.sh or azure/refresh_nodes.sh first."
@@ -30,73 +46,41 @@ load_nodes() {
   MASTER_URL="spark://${MASTER_IP}:7077"
 }
 
-is_local() { [[ "${NODE_PUB[$1]}" == "local" ]]; }
-
-# Run a shell command on node <idx>.
+# Run a shell command on node <idx> over SSH.
 on_node() {
   local i=$1; shift
-  if is_local "$i"; then
-    bash -c "$*"
-  else
-    ssh "${SSH_OPTS[@]}" "${ADMIN_USER}@${NODE_PUB[$i]}" "$*"
-  fi
+  ssh "${SSH_OPTS[@]}" "${ADMIN_USER}@${NODE_PUB[$i]}" "$*"
 }
 
-# Copy a local file to a directory on node <idx>.
+# Copy a local file to a directory on node <idx>. The file is made world-readable because Spark
+# runs as user "spark" inside the containers, and scp keeps the laptop's permissions (often 600).
 copy_to_node() {
   local i=$1 src=$2 dst_dir=$3
-  if is_local "$i"; then
-    mkdir -p "$dst_dir" && cp "$src" "$dst_dir/"
-  else
-    on_node "$i" "mkdir -p $dst_dir"
-    scp "${SSH_OPTS[@]}" -q "$src" "${ADMIN_USER}@${NODE_PUB[$i]}:$dst_dir/"
-  fi
+  on_node "$i" "mkdir -p $dst_dir"
+  scp "${SSH_OPTS[@]}" -q "$src" "${ADMIN_USER}@${NODE_PUB[$i]}:$dst_dir/"
+  on_node "$i" "chmod 755 $dst_dir && chmod a+r $dst_dir/$(basename "$src")"
 }
 
-# Folder on each node where submitted job files are kept.
-jobs_dir() { if [[ "$RUN_MODE" == native ]]; then echo "$NATIVE_STATE_DIR/jobs"; else echo "/home/$ADMIN_USER/jobs"; fi; }
-
-# Start a long-running Spark daemon (master or worker) called <name> on node <idx>.
+# Start a Spark daemon (master or worker) in a Docker container called <name> on node <idx>.
+# Host networking: the container uses the VM's own IP, so the other VM can reach it.
 # Remaining arguments are passed to spark-class.
 start_daemon() {
   local i=$1 name=$2; shift 2
-  local args="$*"
-  if [[ "$RUN_MODE" == docker ]]; then
-    on_node "$i" "sudo docker rm -f $name >/dev/null 2>&1 || true
-      sudo docker run -d --name $name --label cst435=spark --network host --restart unless-stopped \
-        -e SPARK_DAEMON_MEMORY=$DAEMON_MEMORY \
-        -v $DATA_DIR:$DATA_DIR:ro -v $RESULTS_DIR:$RESULTS_DIR \
-        $SPARK_IMAGE /opt/spark/bin/spark-class $args >/dev/null"
-  else
-    [[ -n "${SPARK_HOME:-}" ]] || die "RUN_MODE=native needs SPARK_HOME"
-    on_node "$i" "mkdir -p $NATIVE_STATE_DIR
-      if [ -f $NATIVE_STATE_DIR/$name.pid ]; then kill \$(cat $NATIVE_STATE_DIR/$name.pid) 2>/dev/null || true; fi
-      SPARK_DAEMON_MEMORY=$DAEMON_MEMORY nohup $SPARK_HOME/bin/spark-class $args > $NATIVE_STATE_DIR/$name.log 2>&1 &
-      echo \$! > $NATIVE_STATE_DIR/$name.pid"
-  fi
+  on_node "$i" "sudo docker rm -f $name >/dev/null 2>&1 || true
+    sudo docker run -d --name $name --label cst435=spark --network host --restart unless-stopped \
+      -e SPARK_DAEMON_MEMORY=$DAEMON_MEMORY \
+      -v $DATA_DIR:$DATA_DIR:ro -v $RESULTS_DIR:$RESULTS_DIR \
+      $SPARK_IMAGE /opt/spark/bin/spark-class $* >/dev/null"
 }
 
-# Stop every Spark daemon this project started on node <idx>.
-stop_daemons() {
-  local i=$1
-  if [[ "$RUN_MODE" == docker ]]; then
-    on_node "$i" "ids=\$(sudo docker ps -aq --filter label=cst435=spark); [ -n \"\$ids\" ] && sudo docker rm -f \$ids >/dev/null; true"
-  else
-    on_node "$i" "for f in $NATIVE_STATE_DIR/*.pid; do [ -f \"\$f\" ] || continue; kill \$(cat \"\$f\") 2>/dev/null || true; rm -f \"\$f\"; done"
-  fi
-}
-
-# Stop only the workers on node <idx> (keeps the master running).
-stop_workers() {
-  local i=$1
-  if [[ "$RUN_MODE" == docker ]]; then
-    on_node "$i" "ids=\$(sudo docker ps -aq --filter label=cst435=spark --filter name=cst435-worker); [ -n \"\$ids\" ] && sudo docker rm -f \$ids >/dev/null; true"
-  else
-    on_node "$i" "for f in $NATIVE_STATE_DIR/cst435-worker*.pid; do [ -f \"\$f\" ] || continue; kill \$(cat \"\$f\") 2>/dev/null || true; rm -f \"\$f\"; done"
-  fi
+# Remove this project's Spark containers on node <idx>; with "workers", only the workers.
+stop_containers() {
+  local i=$1 filter="--filter label=cst435=spark"
+  [[ "${2:-}" == workers ]] && filter="$filter --filter name=cst435-worker"
+  on_node "$i" "ids=\$(sudo docker ps -aq $filter); [ -n \"\$ids\" ] && sudo docker rm -f \$ids >/dev/null; true"
 }
 
 # Print the master's JSON status (http://<master>:8080/json/).
 master_json() {
-  on_node 0 "curl -s --noproxy '*' --max-time 5 http://$MASTER_IP:8080/json/" 2>/dev/null || true
+  on_node 0 "curl -s --max-time 5 http://$MASTER_IP:8080/json/" 2>/dev/null || true
 }

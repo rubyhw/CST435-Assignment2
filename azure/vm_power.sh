@@ -8,7 +8,7 @@
 set -euo pipefail
 # shellcheck source=../cluster/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../cluster/lib.sh"
-[[ -n "$SUBSCRIPTION_ID" ]] && az account set --subscription "$SUBSCRIPTION_ID"
+need_az
 ids=$(az vm list -g "$RESOURCE_GROUP" --query "[].id" -o tsv)
 [[ -n "$ids" ]] || die "No VMs in $RESOURCE_GROUP"
 # shellcheck disable=SC2086  # $ids is deliberately split into one argument per VM

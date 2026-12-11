@@ -3,7 +3,7 @@
     ./cluster/cluster.sh submit tests/smoke_job.py [N] [PARTITIONS] [EXPECTED_EXECUTORS]
 
 1. Map/reduce over the numbers 1..N (sum of squares) and checks the answer against n(n+1)(2n+1)/6.
-2. Word count (flatMap -> map -> reduceByKey) on a generated text and checks the counts.
+2. A shuffle across the workers (reduceByKey on n % 10) and checks every group's count.
 3. Asks the driver's REST API which executors ran how many tasks, so you can see that every
    worker took part. Prints PASS/FAIL and exits non-zero on failure.
 """
@@ -48,18 +48,15 @@ ok &= total == expected
 by_host = Counter(r[0] for r in rows)
 print("    partitions processed per machine:", dict(by_host))
 
-# 2) word count, the classic MapReduce example
+# 2) shuffle: data moves between executors over the network (reduceByKey)
 t0 = time.time()
-line = "the quick brown fox jumps over the lazy dog"
-reps = 20_000
-counts = (sc.parallelize([line] * reps, parts)
-          .flatMap(str.split)
-          .map(lambda w: (w, 1))
+groups = (sc.range(1, n + 1, numSlices=parts)
+          .map(lambda x: (x % 10, 1))
           .reduceByKey(lambda a, b: a + b)
           .collectAsMap())
-wc_ok = counts.get("the") == 2 * reps and counts.get("fox") == reps and len(counts) == 8
-print(f"[2] word count: {'OK' if wc_ok else 'WRONG'} ({time.time() - t0:.2f} s) -> {dict(sorted(counts.items()))}")
-ok &= wc_ok
+sh_ok = len(groups) == 10 and all(groups[k] == len(range(k or 10, n + 1, 10)) for k in range(10))
+print(f"[2] shuffle across workers: {'OK' if sh_ok else 'WRONG'} ({time.time() - t0:.2f} s)")
+ok &= sh_ok
 
 # 3) which executors did the work (driver REST API, port 4040)
 try:
