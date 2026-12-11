@@ -1,0 +1,9 @@
+config/nodes.txt
+*.pem
+*_azure
+*_azure.pub
+__pycache__/
+data-local/*
+!data-local/.gitkeep
+results-local/*
+!results-local/.gitkeep
