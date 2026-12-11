@@ -8,4 +8,4 @@ data-local/*
 results-local/*
 !results-local/.gitkeep
 .DS_Store
-teammates.pub
+config/local.env

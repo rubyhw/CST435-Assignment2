@@ -2,12 +2,14 @@
 
 A Spark standalone cluster running in Docker containers on two Azure for Students VMs, plus a
 one-computer Docker version, for running PySpark MapReduce jobs on a single node and on multiple nodes.
+Anyone in the team can build their own copy on their own Azure for Students subscription by following
+this README from step 0.
 
 ```
-config/cluster.env        settings: subscription, region, VM size, node count, Spark image, memory
-azure/00_owner_setup.sh   subscription owner: create the resource group, give Person 1 access (once)
+config/cluster.env        shared defaults: region, VM size, node count, Spark image, memory
+config/local.env.example  copy to config/local.env for YOUR subscription and choices (not committed)
 azure/01_preflight.sh     check the allowed region, VM size and vCPU quota before creating anything
-azure/02_create_vms.sh    create the network, firewall and VMs (Docker installed on first boot)
+azure/02_create_vms.sh    create the resource group, network, firewall and VMs (Docker installed on first boot)
 azure/vm_power.sh         start | stop (deallocate, stops billing) | status
 azure/update_my_ip.sh     allow SSH from your current IP (after changing networks)
 azure/refresh_nodes.sh    rebuild config/nodes.txt from Azure
@@ -52,19 +54,21 @@ Windows: use WSL (Ubuntu) and run `curl -sL https://aka.ms/InstallAzureCLIDeb | 
 plus Docker Desktop with WSL integration.
 
 ## 1. Create the cluster (once)
+First sign up for **Azure for Students** at https://azure.microsoft.com/free/students with your
+university email (free, no credit card). Without it, `az login` reports "No subscriptions found".
 ```bash
-az login
-az account list -o table                    # copy your SubscriptionId
-export SUBSCRIPTION_ID=<SubscriptionId>
-./azure/00_owner_setup.sh [person1-email]   # subscription owner only
-./azure/01_preflight.sh                     # must end in PASSED; it tells you what to change if not
+az login                                    # sign in with your university account
+az account list -o table                    # copy the SubscriptionId of YOUR Azure for Students row
+cp config/local.env.example config/local.env    # then put the SubscriptionId in config/local.env
+./azure/01_preflight.sh                     # must end in PASSED
 ./azure/02_create_vms.sh                    # 5-10 min, safe to re-run
 ./tests/check_network.sh                    # ALL CHECKS PASSED
 ```
-Azure for Students allows only a few regions and some VM sizes. If preflight fails, set what it
-suggests, e.g. `export LOCATION=eastus2` or `export VM_SIZE=Standard_D2s_v3`, and run it again.
-Teammates who need SSH access: put their public keys in a file and `export EXTRA_PUBKEYS_FILE=<file>`
-before `02_create_vms.sh`.
+Each student subscription allows only a few regions, VM sizes and vCPUs, and they differ per person.
+The default region is `malaysiawest`, because Southeast Asia was not allowed on our USM
+subscriptions. If preflight fails, put what it suggests in `config/local.env` (e.g. `LOCATION="eastasia"`
+or a different `VM_SIZE`) and run it again. Every script prints which account and subscription it
+is using; check it's yours.
 
 ## 2. Every session
 ```bash

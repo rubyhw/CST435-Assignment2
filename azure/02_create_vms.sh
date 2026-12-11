@@ -7,12 +7,15 @@
 #   - cloud-init installs Docker and pre-pulls the Spark image on first boot
 #   - auto-shutdown every day at AUTO_SHUTDOWN_UTC so a forgotten VM doesn't burn credit
 # Then writes config/nodes.txt and waits until every VM has finished cloud-init.
-# Safe to re-run: anything that already exists (VNet, NSG, VMs) is kept, not recreated.
+# Safe to re-run: anything that already exists (resource group, VNet, NSG, VMs) is kept.
+# Run ./azure/01_preflight.sh first, so LOCATION and VM_SIZE are ones your subscription allows.
 set -euo pipefail
 # shellcheck source=../cluster/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../cluster/lib.sh"
 need_az
 HERE="$ROOT_DIR/azure"
+
+exists() { az "$@" -o none >/dev/null 2>&1; }
 
 # --- your public IP (only this IP may SSH in) and SSH keys
 if [[ -z "$MY_IP" ]]; then MY_IP=$(curl -s --max-time 10 https://api.ipify.org); fi
@@ -23,22 +26,21 @@ if [[ ! -f "$SSH_KEY" ]]; then
   ssh-keygen -t ed25519 -N "" -C "cst435-azure" -f "$SSH_KEY" >/dev/null
 fi
 SSH_OPTS+=(-i "$SSH_KEY")
-KEYS=("$SSH_KEY.pub")
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-if [[ -n "$EXTRA_PUBKEYS_FILE" ]]; then  # teammates' keys, one per line
-  n=0
-  while read -r line; do
-    [[ -z "$line" || "$line" == \#* ]] && continue
-    n=$((n + 1)); echo "$line" > "$TMP/extra$n.pub"; KEYS+=("$TMP/extra$n.pub")
-  done < "$EXTRA_PUBKEYS_FILE"
-fi
 
 # --- cloud-init with this project's settings filled in
 sed -e "s|__ADMIN_USER__|$ADMIN_USER|g" -e "s|__SPARK_IMAGE__|$SPARK_IMAGE|g" \
     -e "s|__DATA_DIR__|$DATA_DIR|g" -e "s|__RESULTS_DIR__|$RESULTS_DIR|g" \
     "$HERE/cloud-init.yaml" > "$TMP/cloud-init.yaml"
 
-exists() { az "$@" -o none >/dev/null 2>&1; }
+if exists group show -n "$RESOURCE_GROUP"; then
+  log "Resource group $RESOURCE_GROUP already exists, keeping it"
+else
+  log "Registering the Compute and Network providers (first time only, can take a minute)"
+  for ns in Microsoft.Compute Microsoft.Network; do az provider register --namespace "$ns" --wait; done
+  log "Creating resource group $RESOURCE_GROUP in $LOCATION"
+  az group create -n "$RESOURCE_GROUP" -l "$LOCATION" -o none
+fi
 
 if exists network vnet show -g "$RESOURCE_GROUP" -n "$VNET_NAME"; then
   log "Network: VNet $VNET_NAME already exists, keeping it"
@@ -63,21 +65,28 @@ for (( i = 1; i <= NODE_COUNT; i++ )); do
   log "Creating VM $name ($VM_SIZE, private IP $ip)"
   az vm create -g "$RESOURCE_GROUP" -n "$name" -l "$LOCATION" \
     --image "$OS_IMAGE" --size "$VM_SIZE" --storage-sku "$OS_DISK_SKU" \
-    --admin-username "$ADMIN_USER" --ssh-key-values "${KEYS[@]}" \
+    --admin-username "$ADMIN_USER" --ssh-key-values "$SSH_KEY.pub" \
     --vnet-name "$VNET_NAME" --subnet "$SUBNET_NAME" --private-ip-address "$ip" --nsg "" \
     --public-ip-sku Standard --public-ip-address-allocation static \
-    --custom-data "$TMP/cloud-init.yaml" --no-wait -o none
+    --custom-data "$TMP/cloud-init.yaml" --no-wait --only-show-errors -o none
 done
 
 for (( i = 1; i <= NODE_COUNT; i++ )); do
   name="$NODE_PREFIX-$i"
   az vm wait -g "$RESOURCE_GROUP" -n "$name" --created
   # --location: without it the schedule takes the resource group's region, which the student
-  # region policy may block. Not fatal: the VMs work without it, you just must stop them yourself.
-  if az vm auto-shutdown -g "$RESOURCE_GROUP" -n "$name" --time "$AUTO_SHUTDOWN_UTC" --location "$LOCATION" -o none; then
+  # region policy may block. Some regions (e.g. malaysiawest) don't offer auto-shutdown at all.
+  # Not fatal: the VMs work without it, you just must stop them yourself.
+  if err=$(az vm auto-shutdown -g "$RESOURCE_GROUP" -n "$name" --time "$AUTO_SHUTDOWN_UTC" \
+             --location "$LOCATION" --only-show-errors -o none 2>&1); then
     log "$name ready (auto-shutdown $AUTO_SHUTDOWN_UTC UTC)"
   else
-    log "WARNING: could not set auto-shutdown on $name. Always run ./azure/vm_power.sh stop after a session."
+    case "$err" in
+      *LocationNotAvailableForResourceType*) why="auto-shutdown is not offered in $LOCATION" ;;
+      *RequestDisallowedByAzure*)            why="blocked by your subscription's region policy" ;;
+      *)                                     why=$(echo "$err" | head -1) ;;
+    esac
+    log "$name ready, but NO auto-shutdown ($why). Always run ./azure/vm_power.sh stop after a session."
   fi
 done
 

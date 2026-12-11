@@ -2,6 +2,13 @@
 # Shared helpers for the cluster scripts. Sourced, not run directly.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Personal settings (subscription, region, VM size) live in config/local.env, which is not
+# committed: each teammate keeps their own. Shared defaults are in config/cluster.env.
+LOCAL_CONFIG="$ROOT_DIR/config/local.env"
+if [[ -f "$LOCAL_CONFIG" ]]; then
+  # shellcheck source=/dev/null
+  source "$LOCAL_CONFIG"
+fi
 CONFIG_FILE="${CONFIG_FILE:-$ROOT_DIR/config/cluster.env}"
 # shellcheck source=../config/cluster.env
 source "$CONFIG_FILE"
@@ -21,10 +28,13 @@ need_az() {
   Windows:        winget install -e --id Microsoft.AzureCLI
   Then run:       az login"
   fi
-  az account show >/dev/null 2>&1 || die "Not logged in to Azure. Run: az login"
-  if [[ -n "${SUBSCRIPTION_ID:-}" ]]; then
-    az account set --subscription "$SUBSCRIPTION_ID" || die "Cannot use subscription $SUBSCRIPTION_ID (az account list -o table)"
-  fi
+  az account show >/dev/null 2>&1 || die "No Azure subscription available. Run: az login
+  If it says 'No subscriptions found', activate Azure for Students first (free, university email):
+  https://azure.microsoft.com/free/students  then run az login again."
+  [[ -n "${SUBSCRIPTION_ID:-}" ]] || die "SUBSCRIPTION_ID is not set. Copy config/local.env.example to config/local.env
+  and put your SubscriptionId in it (see: az account list -o table)."
+  az account set --subscription "$SUBSCRIPTION_ID" || die "Cannot use subscription $SUBSCRIPTION_ID (az account list -o table)"
+  log "Azure: $(az account show --query "join('', [name, ' (', user.name, ')'])" -o tsv)"
 }
 
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes -o LogLevel=ERROR)

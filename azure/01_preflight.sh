@@ -18,7 +18,7 @@ if [[ -z "$allowed" ]]; then
 else
   echo "  $(echo "$allowed" | tr '\n' ' ')"
   if echo "$allowed" | grep -qx "$LOCATION"; then echo "  PASS  $LOCATION is allowed"
-  else echo "  FAIL  $LOCATION is NOT in the allowed list: change LOCATION in config/cluster.env"; OK=0; fi
+  else echo "  FAIL  $LOCATION is NOT in the allowed list: set LOCATION=<an allowed region> in config/local.env"; OK=0; fi
 fi
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
@@ -54,9 +54,9 @@ for n in names:
     m, fam, f = found[n]
     print(f"    {n:<24} {m:g} GiB   family {fam}: {f} vCPUs free")
 if not names:
-    print("    none in this region: try another allowed region (export LOCATION=...)")
+    print("    none in this region: set LOCATION=<another allowed region> in config/local.env")
 PY
-  echo "  Fix: export VM_SIZE=<first size above>, then run this again."
+  echo "  Fix: set VM_SIZE=<first size above> in config/local.env, then run this again."
 }
 
 echo; echo "== VM size $VM_SIZE in $LOCATION"
@@ -66,7 +66,7 @@ if [[ "$(echo "$sku" | python3 -c 'import json,sys; print(len(json.load(sys.stdi
   echo "  FAIL  $VM_SIZE is not available to this subscription in $LOCATION"; OK=0
   suggest_sizes
   if [[ -n "$allowed" ]]; then
-    echo "  Or keep $VM_SIZE in one of these allowed regions (export LOCATION=...):"
+    echo "  Or keep $VM_SIZE and set LOCATION=<one of these regions> in config/local.env:"
     for r in $allowed; do
       if az vm list-skus --location "$r" --size "$VM_SIZE" --resource-type virtualMachines -o json | python3 -c '
 import json,sys
@@ -108,4 +108,4 @@ fi
 
 echo
 if (( OK )); then echo "Preflight PASSED: run ./azure/02_create_vms.sh"
-else echo "Preflight FAILED: fix the items above (region, VM_SIZE or NODE_COUNT in config/cluster.env)."; exit 1; fi
+else echo "Preflight FAILED: fix the items above in config/local.env (LOCATION, VM_SIZE or NODE_COUNT), then run this again."; exit 1; fi
