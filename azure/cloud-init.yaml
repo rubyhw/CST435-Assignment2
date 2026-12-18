@@ -1,19 +1,10 @@
 #cloud-config
-# Runs once on every VM's first boot. 02_create_vms.sh fills in the __PLACEHOLDERS__.
+# First boot of each VM. 02_create_vms.sh fills in the __PLACEHOLDERS__.
 package_update: true
-packages:
-  - docker.io
-  - rsync
-  - netcat-openbsd
-  - iputils-ping
-  - curl
-  - python3
+packages: [docker.io, netcat-openbsd, iputils-ping, curl, python3]
 runcmd:
   - [systemctl, enable, --now, docker]
-  - [usermod, -aG, docker, __ADMIN_USER__]
   - [mkdir, -p, __DATA_DIR__, __RESULTS_DIR__]
   - [chown, "__ADMIN_USER__:__ADMIN_USER__", __DATA_DIR__]
-  - [chmod, "755", __DATA_DIR__]
   - [chmod, "1777", __RESULTS_DIR__]
   - [docker, pull, __SPARK_IMAGE__]
-final_message: "cst435 node ready after $UPTIME seconds"

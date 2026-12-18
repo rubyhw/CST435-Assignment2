@@ -1,14 +1,8 @@
-# Spark cluster on ONE computer with Docker (Docker Desktop on Windows/macOS, or Docker on Linux).
-# This is the "single computer, multiple containers" setup; the Azure scripts do multiple computers.
-#
-#   cd docker
-#   docker compose up -d --scale spark-worker=2          # 1 master + 2 workers
-#   docker compose exec spark-master /opt/spark/bin/spark-submit \
-#       --master spark://spark-master:7077 --conf spark.driver.host=spark-master \
-#       /workspace/tests/smoke_job.py 2000000 8 2
+# Spark on one computer: 1 master + N worker containers.
+#   docker compose up -d --scale spark-worker=2
+#   docker compose exec spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 \
+#     --conf spark.driver.host=spark-master /workspace/tests/smoke_job.py 2000000 8
 #   docker compose down
-#
-# Put datasets in ../data-local (mounted read-only at /data in every container).
 name: cst435-spark
 
 x-spark: &spark
@@ -24,8 +18,7 @@ services:
   spark-master:
     <<: *spark
     hostname: spark-master
-    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master",
-              "--host", "spark-master", "--port", "7077", "--webui-port", "8080"]
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master", "--host", "spark-master"]
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/spark-master/7077"]
       interval: 5s
@@ -36,9 +29,4 @@ services:
     depends_on:
       spark-master:
         condition: service_healthy
-    environment:
-      SPARK_DAEMON_MEMORY: 512m
-      WORKER_CORES: "1"
-      WORKER_MEMORY: 1g
-    # --host = the container's own IP, so the driver and other containers can reach it
-    command: ["bash", "-c", "exec /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker --host $$(hostname -i) --cores $${WORKER_CORES} --memory $${WORKER_MEMORY} spark://spark-master:7077"]
+    command: ["bash", "-c", "exec /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker --host $$(hostname -i) --cores 1 --memory 1g spark://spark-master:7077"]

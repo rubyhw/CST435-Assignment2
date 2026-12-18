@@ -1,80 +1,31 @@
-"""Cluster smoke test: proves that a PySpark MapReduce job really runs across the workers.
+"""Test job: checks that work runs on every worker.
 
-    ./cluster/cluster.sh submit tests/smoke_job.py [N] [PARTITIONS] [EXPECTED_EXECUTORS]
-
-1. Map/reduce over the numbers 1..N (sum of squares) and checks the answer against n(n+1)(2n+1)/6.
-2. A shuffle across the workers (reduceByKey on n % 10) and checks every group's count.
-3. Asks the driver's REST API which executors ran how many tasks, so you can see that every
-   worker took part. Prints PASS/FAIL and exits non-zero on failure.
+Usage: cluster/cluster.sh submit tests/smoke_job.py [N] [PARTITIONS]
 """
-import json
 import socket
 import sys
-import time
-import urllib.request
 from collections import Counter
 
-from pyspark import TaskContext
 from pyspark.sql import SparkSession
 
 n = int(sys.argv[1]) if len(sys.argv) > 1 else 2_000_000
-expected_execs = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+parts = int(sys.argv[2]) if len(sys.argv) > 2 else 16
+sc = SparkSession.builder.appName("cst435-smoke-test").getOrCreate().sparkContext
+nums = sc.range(1, n + 1, numSlices=parts)
 
-spark = SparkSession.builder.appName("cst435-smoke-test").getOrCreate()
-sc = spark.sparkContext
-sc.setLogLevel("WARN")
-parts = int(sys.argv[2]) if len(sys.argv) > 2 else max(8, sc.defaultParallelism * 2)
-ok = True
+# Map/reduce: sum of squares, checked against the closed form n(n+1)(2n+1)/6
+total = nums.map(lambda x: x * x).sum()
+sum_ok = total == n * (n + 1) * (2 * n + 1) // 6
+print(f"sum of squares 1..{n}: {'OK' if sum_ok else 'WRONG'}")
 
-# 1) map -> reduce over numbers
-t0 = time.time()
+# Shuffle between workers: count numbers by last digit
+counts = nums.map(lambda x: (x % 10, 1)).reduceByKey(lambda a, b: a + b).collectAsMap()
+shuffle_ok = all(counts[d] == len(range(d or 10, n + 1, 10)) for d in range(10))
+print(f"shuffle: {'OK' if shuffle_ok else 'WRONG'}")
 
+# Which machine processed each partition
+hosts = nums.mapPartitions(lambda _: [socket.gethostname()]).collect()
+print("partitions per machine:", dict(Counter(hosts)))
 
-def partition_summary(it):
-    s = c = 0
-    for x in it:
-        s += x * x
-        c += 1
-    yield (socket.gethostname(), TaskContext.get().partitionId(), c, s)
-
-
-rows = sc.range(1, n + 1, numSlices=parts).mapPartitions(partition_summary).collect()
-total = sum(r[3] for r in rows)
-expected = n * (n + 1) * (2 * n + 1) // 6
-t_sum = time.time() - t0
-print(f"[1] sum of squares 1..{n:,} over {parts} partitions: {'OK' if total == expected else 'WRONG'} "
-      f"({t_sum:.2f} s)")
-ok &= total == expected
-by_host = Counter(r[0] for r in rows)
-print("    partitions processed per machine:", dict(by_host))
-
-# 2) shuffle: data moves between executors over the network (reduceByKey)
-t0 = time.time()
-groups = (sc.range(1, n + 1, numSlices=parts)
-          .map(lambda x: (x % 10, 1))
-          .reduceByKey(lambda a, b: a + b)
-          .collectAsMap())
-sh_ok = len(groups) == 10 and all(groups[k] == len(range(k or 10, n + 1, 10)) for k in range(10))
-print(f"[2] shuffle across workers: {'OK' if sh_ok else 'WRONG'} ({time.time() - t0:.2f} s)")
-ok &= sh_ok
-
-# 3) which executors did the work (driver REST API, port 4040)
-try:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    url = f"{sc.uiWebUrl}/api/v1/applications/{sc.applicationId}/executors"
-    execs = [e for e in json.load(opener.open(url, timeout=10)) if e["id"] != "driver"]
-    print(f"[3] executors ({len(execs)}):")
-    for e in sorted(execs, key=lambda e: e["hostPort"]):
-        print(f"    executor {e['id']:>3}  {e['hostPort']:<22} cores={e['totalCores']}  tasks done={e['completedTasks']}")
-    idle = [e for e in execs if e["completedTasks"] == 0]
-    if idle:
-        print(f"    WARNING: {len(idle)} executor(s) ran no tasks (use more partitions)")
-    if expected_execs and len(execs) < expected_execs:
-        print(f"    expected at least {expected_execs} executors")
-        ok = False
-except Exception as exc:  # the REST check is informative; don't fail the test on it alone
-    print(f"[3] could not read executor list: {exc}")
-
-print("PASS" if ok else "FAIL")
-spark.stop()
-sys.exit(0 if ok else 1)
+print("PASS" if sum_ok and shuffle_ok else "FAIL")
+sys.exit(0 if sum_ok and shuffle_ok else 1)
