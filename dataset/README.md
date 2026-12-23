@@ -70,11 +70,6 @@ Run on 21 Dec 2026 with the repository's `docker/docker-compose.yml` (Spark 4.1.
 
 The 125mb top 20 matched `reference_top20_125mb.csv` exactly. No memory errors at 1gb. Times are from a 2-core test machine, not the Azure VMs, so use them only as a rough guide.
 
-## How the lecturer can check the data
-1. **See the original books.** Each book is public at `https://storage.googleapis.com/deepmind-gutenberg/train/<book_id>.txt`. The `gutenberg_url` column in `books_manifest.csv` links to the same book on Project Gutenberg.
-2. **Rebuild the exact same files.** Run the command above, then `sha256sum -c SHA256SUMS`. Every file should say OK.
-3. **See what was left out.** `rejected_books.csv` lists each removed book, the reason, and which kept book it overlaps with.
-
 ## Notes for P3 (algorithm)
 - Read the files with a pattern such as `/data/125mb/part-*.txt` (the `books.txt` file in each folder is not text data).
 - `reference_top20_125mb.csv` was counted with this tokenizer, on lowercased text:
