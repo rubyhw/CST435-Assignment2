@@ -16,7 +16,7 @@ def tokenize(text):
 def main():
     # Check that the input path is provided.
     if len(sys.argv) != 2:
-        print("Usage: python wordcount_python.py <input_path>")
+        print("Usage: python wordcount_baseline.py <input_path>")
         sys.exit(1)
 
     input_path = Path(sys.argv[1])
