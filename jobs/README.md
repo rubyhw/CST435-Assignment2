@@ -22,8 +22,8 @@ The implementation uses 32 partitions and caches the word counts because they ar
 ## 3. Before Running
 
 - Run all commands from the project root directory. On Windows, use WSL (Ubuntu).
-- Available datasets: `125mb`, `250mb`, `500mb`, `1gb`.
-- Pass the dataset **folder** (for example `/data/125mb`), not the file names.
+- Replace `<dataset_size>` with `125mb`, `250mb`, `500mb` or `1gb`.
+- Replace `<worker_count>` with `1` or `2`.
 
 ## 4. Run Locally (WSL + Docker)
 
@@ -40,29 +40,50 @@ The `data-local/` folder appears as `/data` inside the containers.
 
 ### 4.2 Start Spark
 
-Two workers:
-
 ```bash
-docker compose -f docker/docker-compose.yml up -d --scale spark-worker=2
+docker compose -f docker/docker-compose.yml up -d --scale spark-worker=<worker_count>
 ```
 
-For one worker, use `--scale spark-worker=1`.
-
 ### 4.3 Run the PySpark word count
+
+One dataset:
 
 ```bash
 docker compose -f docker/docker-compose.yml exec -T spark-master \
   /opt/spark/bin/spark-submit \
   --master spark://spark-master:7077 \
   --conf spark.driver.host=spark-master \
-  /workspace/jobs/wordcount_spark.py /data/125mb
+  /workspace/jobs/wordcount_spark.py /data/<dataset_size>
+```
+
+All datasets:
+
+```bash
+for size in 125mb 250mb 500mb 1gb; do
+  docker compose -f docker/docker-compose.yml exec -T spark-master \
+    /opt/spark/bin/spark-submit \
+    --master spark://spark-master:7077 \
+    --conf spark.driver.host=spark-master \
+    /workspace/jobs/wordcount_spark.py /data/$size </dev/null
+done
 ```
 
 ### 4.4 Run the Python baseline
 
+One dataset:
+
 ```bash
 docker compose -f docker/docker-compose.yml exec -T spark-master \
-  python3 /workspace/jobs/wordcount_baseline.py /data/125mb
+  python3 /workspace/jobs/wordcount_baseline.py /data/<dataset_size>
+```
+
+All datasets:
+
+```bash
+for size in 125mb 250mb 500mb 1gb; do
+  docker compose -f docker/docker-compose.yml exec -T spark-master \
+    python3 /workspace/jobs/wordcount_baseline.py /data/$size </dev/null
+done
 ```
 
 ### 4.5 Stop Spark
@@ -85,25 +106,33 @@ The Azure VMs must already be created (see the main `README.md`), and the datase
 
 If the VMs cannot be reached, run `./azure/update_my_ip.sh` and try again.
 
-### 5.2 Run the PySpark word count
-
-Two workers (one on each VM):
+### 5.2 Set the number of workers
 
 ```bash
-./cluster/cluster.sh workers 2
-./cluster/cluster.sh submit jobs/wordcount_spark.py /data/125mb
+./cluster/cluster.sh workers <worker_count>
 ```
 
-One worker (on `spark-node-2`):
+`1` runs one worker on `spark-node-2`. `2` runs one worker on each VM.
+
+### 5.3 Run the PySpark word count
+
+One dataset:
 
 ```bash
-./cluster/cluster.sh workers 1
-./cluster/cluster.sh submit jobs/wordcount_spark.py /data/125mb
+./cluster/cluster.sh submit jobs/wordcount_spark.py /data/<dataset_size>
+```
+
+All datasets:
+
+```bash
+for size in 125mb 250mb 500mb 1gb; do
+  ./cluster/cluster.sh submit jobs/wordcount_spark.py /data/$size </dev/null
+done
 ```
 
 The `submit` command copies the program to `spark-node-1` and runs it there.
 
-### 5.3 Stop the VMs
+### 5.4 Stop the VMs
 
 ```bash
 ./azure/vm_power.sh stop
@@ -115,20 +144,21 @@ Always stop the VMs after use to save Azure credit.
 
 ```text
 ===== PySpark Word Count Results =====
-Dataset: /data/125mb
-Worker nodes: 2
+Dataset: /data/<dataset_size>
+Worker nodes: <worker_count>
 Input partitions: 32
-Partitions per worker: {'spark-node-2': 16, 'spark-node-1': 16}
-Total tokens: 22160957
-Distinct words: 180642
+Partitions per worker: {'<worker_1>': <partitions>, '<worker_2>': <partitions>}
+Total tokens: <total_tokens>
+Distinct words: <distinct_words>
 
 Top 20 words:
-the: 1507379
-of: 823689
-and: 717243
+<word_1>: <count>
+<word_2>: <count>
 ...
+<word_20>: <count>
 
 Execution time: <execution_time> seconds
 ```
 
+- `Partitions per worker` shows how the work was shared. The split can vary between runs.
 - For `125mb`, the top 20 should match `dataset/reference_top20_125mb.csv`.
