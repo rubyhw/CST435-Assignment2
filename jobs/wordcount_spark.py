@@ -1,3 +1,4 @@
+```python
 import json
 import re
 import socket
@@ -9,7 +10,7 @@ from urllib.parse import urlparse
 
 from pyspark.sql import SparkSession
 
-# A word = lowercase letters, with optional apostrophes (e.g. don't).
+# Match lowercase words, including words with apostrophes (e.g. don't).
 TOKEN_PATTERN = re.compile(r"[a-z]+(?:'[a-z]+)*")
 
 # Number of input and reduce partitions.
@@ -17,49 +18,45 @@ NUM_PARTITIONS = 32
 
 
 def tokenize(line):
-    # Change one line to lowercase and return its words as a list.
+    # Convert the line to lowercase and extract all words.
     return TOKEN_PATTERN.findall(line.lower())
 
 
 def get_num_workers(master_url):
-    """Ask the Spark Master how many workers are active."""
+    """Get the number of active workers from the Spark Master."""
     parsed = urlparse(master_url)
-
     if not parsed.hostname:
         return 0
 
-    # The Master shows its status as JSON on port 8080.
+    # Get the worker information from the Spark Master.
     status_url = f"http://{parsed.hostname}:8080/json/"
-
     try:
         with urllib.request.urlopen(status_url, timeout=5) as response:
             data = json.loads(response.read().decode("utf-8"))
 
-        # Count only the workers that are ALIVE.
+        # Count workers that are currently alive.
         return sum(
             1 for worker in data.get("workers", [])
             if worker.get("state") == "ALIVE"
         )
-
     except Exception:
-        # The Master did not answer, so report 0 workers.
+        # Return 0 if the Master cannot be reached.
         return 0
 
 
 def wait_for_workers(sc, timeout=90):
-    """Wait until every active worker has a ready executor."""
+    """Wait until all active workers have a ready executor."""
     deadline = time.time() + timeout
-
     while time.time() < deadline:
         workers = get_num_workers(sc.master)
 
-        # This list also includes the driver, so subtract 1.
+        # Exclude the driver when counting executors.
         executors = sc._jsc.sc().getExecutorMemoryStatus().size() - 1
 
         if workers > 0 and executors >= workers:
             return workers
 
-        # Not ready yet, so check again after 1 second.
+        # Check again after one second.
         time.sleep(1)
 
     print("ERROR: not all workers are ready")
@@ -67,28 +64,29 @@ def wait_for_workers(sc, timeout=90):
 
 
 def main():
-    # Check that the input folder is provided.
+    # Check that an input folder was provided.
     if len(sys.argv) != 2:
         print("Usage: wordcount_spark.py <input_folder>")
         sys.exit(1)
 
     input_folder = sys.argv[1]
 
-    # Connect to the Spark cluster.
+    # Create a Spark session and connect to the cluster.
     spark = (
         SparkSession.builder
         .appName("Spark Word Count")
         .getOrCreate()
     )
+
     sc = spark.sparkContext
 
-    # Wait for the workers first, so start-up time is not measured.
+    # Wait for the workers before starting the timer.
     num_workers = wait_for_workers(sc)
 
-    # Start measuring the word-count execution time.
+    # Start measuring the execution time.
     start_time = time.perf_counter()
 
-    # INPUT: read only the part-*.txt files, split into partitions.
+    # Read the part-*.txt files and split them into partitions.
     lines = sc.textFile(
         input_folder.rstrip("/") + "/part-*.txt",
         minPartitions=NUM_PARTITIONS
@@ -96,39 +94,40 @@ def main():
 
     word_counts = (
         lines
-        # MAP: split each line into words.
+        # Split each line into individual words.
         .flatMap(tokenize)
-        # MAP: turn each word into a (word, 1) pair.
+        # Give each word an initial count of 1.
         .map(lambda word: (word, 1))
-        # SHUFFLE + REDUCE: bring the same words together and add the 1s.
+        # Group the same words and add their counts.
         .reduceByKey(
             lambda a, b: a + b,
             numPartitions=NUM_PARTITIONS
         )
-        # Keep the result in memory because it is used three times below.
+        # Keep the results in memory for the following calculations.
         .cache()
     )
 
-    # Spark only starts the work here, when a result is needed.
+    # Calculate the total number of words and distinct words.
     total_tokens = word_counts.values().sum()
     distinct_words = word_counts.count()
 
-    # Get the top 20: highest count first, then alphabetical for ties.
+    # Get the 20 most frequent words.
+    # Sort by frequency first, then alphabetically for ties.
     top_20 = word_counts.takeOrdered(
         20,
         key=lambda item: (-item[1], item[0])
     )
 
-    # Stop measuring the word-count execution time.
+    # Stop the timer after the word count calculations.
     execution_time = time.perf_counter() - start_time
 
-    # PROOF OF PARALLEL PROCESSING (not timed):
-    # each partition returns the name of the machine that read it.
+    # Check which machines processed the input partitions.
+    # This check is not included in the execution time.
     hosts = lines.mapPartitions(
         lambda part: [socket.gethostname()]
     ).collect()
 
-    # Display the word-count results.
+    # Display the results.
     print("\n===== PySpark Word Count Results =====")
     print(f"Dataset: {input_folder}")
     print(f"Worker nodes: {num_workers}")
@@ -145,10 +144,11 @@ def main():
     # Display the execution time.
     print(f"\nExecution time: {execution_time:.2f} seconds")
 
-    # Free the memory and disconnect from the cluster.
+    # Release the cached results and stop Spark.
     word_counts.unpersist()
     spark.stop()
 
 
 if __name__ == "__main__":
     main()
+```
